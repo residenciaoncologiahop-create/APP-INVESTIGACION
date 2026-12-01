@@ -117,12 +117,61 @@ export const ONCOLOGY_TEMPLATE_BLOCKS: VariableTemplateBlock[] = [
       },
       {
         technicalName: "estadio_tnm",
-        label: "Estadio al diagnóstico (AJCC 8va)",
+        label: "Estadio agrupado al diagnóstico (AJCC 8va)",
         section: "enfermedad",
         type: "categorical_single",
-        options: ["I", "II", "III", "IVA", "IVB", "IV (NOS)"],
+        options: ["I", "II", "III", "IV"],
         aiInstruction:
-          "Clasificar el estadio global al diagnóstico según AJCC 8va edición. Priorizar estadificación definitiva completa (imágenes + patología).",
+          "Clasificar únicamente el estadio agrupado al diagnóstico (I, II, III o IV) según AJCC 8va edición. Si consta un subestadio explícito como IIA, el estadio agrupado es II. No inferir TNM a partir del estadio ni estadio si no figura explícitamente documentado.",
+        missingValue: "NR",
+      },
+      {
+        technicalName: "subestadio_ajcc",
+        label: "Subestadio al diagnóstico (AJCC 8va)",
+        section: "enfermedad",
+        type: "categorical_single",
+        options: [
+          "I",
+          "IA",
+          "IB",
+          "IC",
+          "II",
+          "IIA",
+          "IIB",
+          "IIC",
+          "III",
+          "IIIA",
+          "IIIB",
+          "IIIC",
+          "IV",
+          "IVA",
+          "IVB",
+          "IVC",
+          "No especificado",
+          "No informado",
+        ],
+        aiInstruction:
+          "Registrar el subestadio AJCC exacto únicamente si figura explícitamente en la historia clínica (ej. IIA, IIIB, IVA). NO inferir un subestadio (como IIA) a partir del estadio agrupado (como II); si solo figura estadio II sin subestadio explícito, devolver null y status missing (NR). No inferir TNM ni M0.",
+        missingValue: "NR",
+      },
+      {
+        technicalName: "tnm_clinico",
+        label: "TNM clínico (cTNM)",
+        section: "enfermedad",
+        type: "text",
+        options: [],
+        aiInstruction:
+          "Consignar literalmente la estadificación TNM clínica documentada conservando exactamente el prefijo c (ej. cT2N0M0). No inferir cTNM a partir del estadio agrupado ni reemplazar por estadificación patológica (pTNM). Si no está documentado, devolver null y status missing; nunca convertir datos faltantes en M0.",
+        missingValue: "NR",
+      },
+      {
+        technicalName: "tnm_patologico",
+        label: "TNM patológico (pTNM)",
+        section: "enfermedad",
+        type: "text",
+        options: [],
+        aiInstruction:
+          "Consignar literalmente la estadificación TNM patológica documentada conservando exactamente el prefijo p (o yp, ej. pT2N1M0). No inferir pTNM a partir del estadio agrupado ni reemplazar por estadificación clínica (cTNM). Si no está documentado, devolver null y status missing; nunca convertir datos faltantes en M0.",
         missingValue: "NR",
       },
       {
@@ -141,7 +190,7 @@ export const ONCOLOGY_TEMPLATE_BLOCKS: VariableTemplateBlock[] = [
           "Peritoneo",
         ],
         aiInstruction:
-          "Listar todos los órganos con compromiso metastásico documentado por imágenes o biopsia al diagnóstico.",
+          "Listar todos los órganos con compromiso metastásico documentado por imágenes o biopsia al diagnóstico. Si no constan sitios metastásicos documentados, devolver null y status missing (NR); nunca inferir M0 ni ausencia de metástasis por omisión.",
         missingValue: "NR",
       },
       {

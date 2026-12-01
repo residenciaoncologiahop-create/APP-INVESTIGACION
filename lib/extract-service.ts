@@ -377,13 +377,191 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const BOOLEAN_CANONICAL_OPTIONS = ["Sí", "No", "Desconocido"] as const;
+
+function normalizeCompareKey(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function appendReviewNote(existing: string | null, note: string): string {
+  if (!existing || !existing.trim()) return note;
+  if (existing.includes(note)) return existing;
+  return `${existing.trim()} | ${note}`;
+}
+
+/**
+ * Canoniza un valor categórico individual contra las opciones permitidas de la variable.
+ * - Convierte valores numéricos a string (sin tocar variables de tipo numeric).
+ * - Normaliza espacios, mayúsculas/minúsculas y tildes.
+ * - Aplica únicamente equivalencias clínicas inequívocas (ej. femenino/Mujer -> Femenino,
+ *   masculino/Varón -> Masculino, ECOG 1 -> 1, G2 -> G2 (Moderadamente diferenciado)).
+ * - Nunca realiza matching ambiguo ni reemplaza un valor desconocido por NR.
+ */
+export function normalizeCategoricalOptionValue(
+  rawValue: unknown,
+  options: readonly string[],
+  variableType: "categorical_single" | "categorical_multiple" | "boolean"
+): { value: string | null; isUnmapped: boolean } {
+  if (rawValue === null || rawValue === undefined) {
+    return { value: null, isUnmapped: false };
+  }
+
+  let originalStr: string;
+  if (typeof rawValue === "boolean") {
+    originalStr =
+      variableType === "boolean"
+        ? rawValue
+          ? "Sí"
+          : "No"
+        : String(rawValue);
+  } else if (typeof rawValue === "number") {
+    if (!Number.isFinite(rawValue)) return { value: null, isUnmapped: false };
+    originalStr = String(rawValue).trim();
+  } else if (typeof rawValue === "string") {
+    originalStr = rawValue.trim();
+  } else {
+    return { value: null, isUnmapped: false };
+  }
+
+  if (!originalStr) {
+    return { value: null, isUnmapped: false };
+  }
+
+  const effectiveOptions =
+    variableType === "boolean"
+      ? [...BOOLEAN_CANONICAL_OPTIONS]
+      : options.map((o) => o.trim()).filter(Boolean);
+
+  if (effectiveOptions.length === 0) {
+    return { value: originalStr, isUnmapped: false };
+  }
+
+  // 1. Coincidencia literal exacta tras trim
+  const exact = effectiveOptions.find((opt) => opt === originalStr);
+  if (exact !== undefined) {
+    return { value: exact, isUnmapped: false };
+  }
+
+  // 2. Coincidencia exacta insensible a mayúsculas y tildes
+  const normInput = normalizeCompareKey(originalStr);
+  const normMatches = effectiveOptions.filter(
+    (opt) => normalizeCompareKey(opt) === normInput
+  );
+  if (normMatches.length === 1) {
+    return { value: normMatches[0], isUnmapped: false };
+  }
+
+  // 3. Equivalencias booleanas inequívocas
+  if (variableType === "boolean") {
+    if (normInput === "si" || normInput === "yes" || normInput === "true") {
+      return { value: "Sí", isUnmapped: false };
+    }
+    if (normInput === "no" || normInput === "false") {
+      return { value: "No", isUnmapped: false };
+    }
+    if (normInput === "desconocido" || normInput === "unknown") {
+      return { value: "Desconocido", isUnmapped: false };
+    }
+    return { value: originalStr, isUnmapped: true };
+  }
+
+  // 4. Equivalencias inequívocas de sexo biológico (femenino/Mujer -> Femenino, masculino/Varón -> Masculino)
+  const femaleAliases = new Set([
+    "femenino",
+    "femenina",
+    "mujer",
+    "sexo femenino",
+    "paciente femenino",
+    "paciente femenina",
+  ]);
+  const maleAliases = new Set([
+    "masculino",
+    "masculina",
+    "varon",
+    "hombre",
+    "sexo masculino",
+    "paciente masculino",
+  ]);
+  if (femaleAliases.has(normInput)) {
+    const femOpts = effectiveOptions.filter((opt) =>
+      normalizeCompareKey(opt).startsWith("femenin")
+    );
+    if (femOpts.length === 1) return { value: femOpts[0], isUnmapped: false };
+  }
+  if (maleAliases.has(normInput)) {
+    const mascOpts = effectiveOptions.filter((opt) =>
+      normalizeCompareKey(opt).startsWith("masculin")
+    );
+    if (mascOpts.length === 1) return { value: mascOpts[0], isUnmapped: false };
+  }
+
+  // 5. Equivalencia inequívoca ECOG (ej. "ECOG 1", "ECOG: 1", "PS 1" -> "1")
+  const ecogMatch = normInput.match(
+    /^(?:ecog|ps|performance status)\s*[:=-]?\s*([0-4])$/
+  );
+  if (ecogMatch) {
+    const digit = ecogMatch[1];
+    const digitMatches = effectiveOptions.filter(
+      (opt) => normalizeCompareKey(opt) === digit
+    );
+    if (digitMatches.length === 1) {
+      return { value: digitMatches[0], isUnmapped: false };
+    }
+  }
+
+  // 6. Equivalencia inequívoca de grado histológico (ej. "G2", "Grado 2", "Grade 2" -> "G2 (Moderadamente diferenciado)")
+  const gradeMatch = normInput.match(/^(?:g|grado|grade)\s*[:=-]?\s*([1-4])$/);
+  if (gradeMatch) {
+    const gradePrefix = `g${gradeMatch[1]}`;
+    const gradeOpts = effectiveOptions.filter((opt) => {
+      const k = normalizeCompareKey(opt);
+      return (
+        k === gradePrefix ||
+        k.startsWith(`${gradePrefix} (`) ||
+        k.startsWith(`${gradePrefix} `)
+      );
+    });
+    if (gradeOpts.length === 1) {
+      return { value: gradeOpts[0], isUnmapped: false };
+    }
+  }
+
+  // 7. Coincidencia exacta con prefijo antes de " (" o descripción exacta entre paréntesis (solo si es única)
+  const prefixMatches = effectiveOptions.filter((opt) => {
+    const parenIdx = opt.indexOf("(");
+    if (parenIdx <= 0) return false;
+    const prefix = normalizeCompareKey(opt.slice(0, parenIdx));
+    return prefix === normInput;
+  });
+  if (prefixMatches.length === 1) {
+    return { value: prefixMatches[0], isUnmapped: false };
+  }
+
+  const innerParenMatches = effectiveOptions.filter((opt) => {
+    const m = opt.match(/\(([^)]+)\)/);
+    if (!m) return false;
+    return normalizeCompareKey(m[1]) === normInput;
+  });
+  if (innerParenMatches.length === 1) {
+    return { value: innerParenMatches[0], isUnmapped: false };
+  }
+
+  // Sin equivalencia inequívoca: conservar el valor original para revisión médica (nunca convertir a NR)
+  return { value: originalStr, isUnmapped: true };
+}
+
 /**
  * Normaliza exclusivamente las variables realmente devueltas por el modelo.
  * Diferencia entre:
- * - variable evaluada sin evidencia (status: "missing" / value: null) -> se conserva como "missing"
+ * - variable evaluada sin evidencia (status: "missing" / value: null / [] vacío) -> se conserva como "missing"
  * - variable omitida o malformada en la respuesta -> se registra en omittedVariables sin fabricar un "missing" falso.
  */
-function normalizeExtractions(
+export function normalizeExtractions(
   variables: StudyVariable[],
   rawMap: Record<string, unknown>
 ): {
@@ -418,35 +596,141 @@ function normalizeExtractions(
       continue;
     }
 
-    if (cell.status === "missing" || cell.value === null || cell.value === undefined) {
+    const baseReasoning = typeof cell.reasoning === "string" ? cell.reasoning : null;
+    const baseMissingConfidence =
+      cell.confidence === "alta" ||
+      cell.confidence === "media" ||
+      cell.confidence === "baja"
+        ? cell.confidence
+        : "baja";
+    const baseExtractedConfidence =
+      cell.confidence === "alta" ||
+      cell.confidence === "media" ||
+      cell.confidence === "baja"
+        ? cell.confidence
+        : "media";
+    const evidenceQuote =
+      typeof cell.evidence_quote === "string" ? cell.evidence_quote : null;
+    const sourceDocument =
+      typeof cell.source_document === "string" ? cell.source_document : null;
+
+    const isEmptyStringValue =
+      typeof cell.value === "string" && cell.value.trim() === "";
+    const isEmptyArrayValue =
+      Array.isArray(cell.value) && cell.value.length === 0;
+
+    if (
+      cell.status === "missing" ||
+      cell.value === null ||
+      cell.value === undefined ||
+      isEmptyStringValue ||
+      (v.type === "categorical_multiple" && isEmptyArrayValue)
+    ) {
       normalized[v.technicalName] = {
         value: null,
         status: "missing",
-        confidence:
-          cell.confidence === "alta" ||
-          cell.confidence === "media" ||
-          cell.confidence === "baja"
-            ? cell.confidence
-            : "baja",
+        confidence: baseMissingConfidence,
         evidence_quote: null,
         source_document: null,
-        reasoning: typeof cell.reasoning === "string" ? cell.reasoning : null,
+        reasoning: baseReasoning,
       };
-    } else {
-      normalized[v.technicalName] = {
-        value: cell.value,
-        status: "extracted",
-        confidence:
-          cell.confidence === "alta" ||
-          cell.confidence === "media" ||
-          cell.confidence === "baja"
-            ? cell.confidence
-            : "media",
-        evidence_quote: typeof cell.evidence_quote === "string" ? cell.evidence_quote : null,
-        source_document: typeof cell.source_document === "string" ? cell.source_document : null,
-        reasoning: typeof cell.reasoning === "string" ? cell.reasoning : null,
-      };
+      continue;
     }
+
+    if (v.type === "categorical_single" || v.type === "boolean") {
+      const { value: normalizedVal, isUnmapped } = normalizeCategoricalOptionValue(
+        cell.value,
+        v.options,
+        v.type
+      );
+
+      if (normalizedVal === null) {
+        normalized[v.technicalName] = {
+          value: null,
+          status: "missing",
+          confidence: baseMissingConfidence,
+          evidence_quote: null,
+          source_document: null,
+          reasoning: baseReasoning,
+        };
+        continue;
+      }
+
+      normalized[v.technicalName] = {
+        value: normalizedVal,
+        status: "extracted",
+        confidence: isUnmapped ? "baja" : baseExtractedConfidence,
+        evidence_quote: evidenceQuote,
+        source_document: sourceDocument,
+        reasoning: isUnmapped
+          ? appendReviewNote(
+              baseReasoning,
+              `Valor fuera de catálogo ("${normalizedVal}"); requiere revisión médica.`
+            )
+          : baseReasoning,
+      };
+      continue;
+    }
+
+    if (v.type === "categorical_multiple") {
+      const rawItems = Array.isArray(cell.value) ? cell.value : [cell.value];
+      const resolvedItems: string[] = [];
+      const unmappedItems: string[] = [];
+
+      for (const rawItem of rawItems) {
+        const { value: itemVal, isUnmapped } = normalizeCategoricalOptionValue(
+          rawItem,
+          v.options,
+          "categorical_multiple"
+        );
+        if (itemVal === null) continue;
+        if (!resolvedItems.includes(itemVal)) {
+          resolvedItems.push(itemVal);
+        }
+        if (isUnmapped && !unmappedItems.includes(itemVal)) {
+          unmappedItems.push(itemVal);
+        }
+      }
+
+      // Array vacío tras normalizar -> status missing y value null (nunca inferir M0 ni ausencia)
+      if (resolvedItems.length === 0) {
+        normalized[v.technicalName] = {
+          value: null,
+          status: "missing",
+          confidence: baseMissingConfidence,
+          evidence_quote: null,
+          source_document: null,
+          reasoning: baseReasoning,
+        };
+        continue;
+      }
+
+      const hasUnmapped = unmappedItems.length > 0;
+      normalized[v.technicalName] = {
+        value: resolvedItems,
+        status: "extracted",
+        confidence: hasUnmapped ? "baja" : baseExtractedConfidence,
+        evidence_quote: evidenceQuote,
+        source_document: sourceDocument,
+        reasoning: hasUnmapped
+          ? appendReviewNote(
+              baseReasoning,
+              `Valor(es) fuera de catálogo (${unmappedItems.map((u) => `"${u}"`).join(", ")}); requiere revisión médica.`
+            )
+          : baseReasoning,
+      };
+      continue;
+    }
+
+    // numeric, date, text: conservar el valor tal como fue devuelto (no alterar valores numéricos)
+    normalized[v.technicalName] = {
+      value: cell.value,
+      status: "extracted",
+      confidence: baseExtractedConfidence,
+      evidence_quote: evidenceQuote,
+      source_document: sourceDocument,
+      reasoning: baseReasoning,
+    };
   }
 
   return { normalized, omittedVariables, malformedVariables };

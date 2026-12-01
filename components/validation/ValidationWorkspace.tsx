@@ -706,75 +706,156 @@ export function ValidationWorkspace({
                           />
                         )}
 
-                        {variable.type === "categorical_single" && (
-                          <Select
-                            value={typeof rec?.value === "string" ? rec.value : ""}
-                            onFocus={() => handleSelectVariableForAudit(variable.id)}
-                            onChange={(e) =>
-                              handleUpdateValue(variable, e.target.value || null)
-                            }
-                            className="text-xs"
-                          >
-                            <option value="">
-                              — Dato faltante ({variable.missingValue || "NR"}) —
-                            </option>
-                            {variable.options.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </Select>
-                        )}
+                        {variable.type === "categorical_single" && (() => {
+                          const rawSelectVal =
+                            rec &&
+                            rec.status !== "missing" &&
+                            rec.value !== null &&
+                            rec.value !== undefined &&
+                            !Array.isArray(rec.value)
+                              ? String(rec.value).trim()
+                              : "";
+                          const isOutOfCatalog =
+                            rawSelectVal !== "" &&
+                            !variable.options.includes(rawSelectVal);
 
-                        {variable.type === "boolean" && (
-                          <Select
-                            value={typeof rec?.value === "string" ? rec.value : ""}
-                            onFocus={() => handleSelectVariableForAudit(variable.id)}
-                            onChange={(e) =>
-                              handleUpdateValue(variable, e.target.value || null)
-                            }
-                            className="text-xs"
-                          >
-                            <option value="">
-                              — Dato faltante ({variable.missingValue || "NR"}) —
-                            </option>
-                            <option value="Sí">Sí</option>
-                            <option value="No">No</option>
-                            <option value="Desconocido">Desconocido</option>
-                          </Select>
-                        )}
+                          return (
+                            <div className="space-y-1">
+                              <Select
+                                value={rawSelectVal}
+                                onFocus={() => handleSelectVariableForAudit(variable.id)}
+                                onChange={(e) =>
+                                  handleUpdateValue(variable, e.target.value || null)
+                                }
+                                className={`text-xs ${
+                                  isOutOfCatalog
+                                    ? "border-amber-400 bg-amber-50/40"
+                                    : ""
+                                }`}
+                              >
+                                <option value="">
+                                  — Dato faltante ({variable.missingValue || "NR"}) —
+                                </option>
+                                {isOutOfCatalog && (
+                                  <option value={rawSelectVal}>
+                                    ⚠ {rawSelectVal} (valor fuera de catálogo — revisar)
+                                  </option>
+                                )}
+                                {variable.options.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </Select>
+                              {isOutOfCatalog && (
+                                <p className="text-[11px] font-medium text-amber-800">
+                                  Valor fuera de catálogo pendiente de revisión (&ldquo;{rawSelectVal}&rdquo;).
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
 
-                        {variable.type === "categorical_multiple" && (
-                          <div className="flex flex-wrap gap-1.5 pt-0.5">
-                            {variable.options.map((opt) => {
-                              const currentArr = Array.isArray(rec?.value)
-                                ? rec.value
-                                : [];
-                              const checked = currentArr.includes(opt);
-                              return (
+                        {variable.type === "boolean" && (() => {
+                          const booleanOptions = ["Sí", "No", "Desconocido"];
+                          const rawBoolVal =
+                            rec &&
+                            rec.status !== "missing" &&
+                            rec.value !== null &&
+                            rec.value !== undefined &&
+                            !Array.isArray(rec.value)
+                              ? String(rec.value).trim()
+                              : "";
+                          const isOutOfCatalog =
+                            rawBoolVal !== "" && !booleanOptions.includes(rawBoolVal);
+
+                          return (
+                            <div className="space-y-1">
+                              <Select
+                                value={rawBoolVal}
+                                onFocus={() => handleSelectVariableForAudit(variable.id)}
+                                onChange={(e) =>
+                                  handleUpdateValue(variable, e.target.value || null)
+                                }
+                                className={`text-xs ${
+                                  isOutOfCatalog
+                                    ? "border-amber-400 bg-amber-50/40"
+                                    : ""
+                                }`}
+                              >
+                                <option value="">
+                                  — Dato faltante ({variable.missingValue || "NR"}) —
+                                </option>
+                                {isOutOfCatalog && (
+                                  <option value={rawBoolVal}>
+                                    ⚠ {rawBoolVal} (valor fuera de catálogo — revisar)
+                                  </option>
+                                )}
+                                <option value="Sí">Sí</option>
+                                <option value="No">No</option>
+                                <option value="Desconocido">Desconocido</option>
+                              </Select>
+                              {isOutOfCatalog && (
+                                <p className="text-[11px] font-medium text-amber-800">
+                                  Valor fuera de catálogo pendiente de revisión (&ldquo;{rawBoolVal}&rdquo;).
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {variable.type === "categorical_multiple" && (() => {
+                          const currentArr = Array.isArray(rec?.value)
+                            ? rec.value.map((x) => String(x))
+                            : [];
+                          const extraOutOfCatalog = currentArr.filter(
+                            (v) => !variable.options.includes(v)
+                          );
+
+                          return (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {variable.options.map((opt) => {
+                                const checked = currentArr.includes(opt);
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectVariableForAudit(variable.id);
+                                      const next = checked
+                                        ? currentArr.filter((x) => x !== opt)
+                                        : [...currentArr, opt];
+                                      handleUpdateValue(variable, next);
+                                    }}
+                                    className={`rounded-full border px-2.5 py-0.5 text-xs transition cursor-pointer ${
+                                      checked
+                                        ? "border-sky-700 bg-sky-700 text-white"
+                                        : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                                    }`}
+                                  >
+                                    {checked ? "✓ " : "+ "}
+                                    {opt}
+                                  </button>
+                                );
+                              })}
+                              {extraOutOfCatalog.map((extra) => (
                                 <button
-                                  key={opt}
+                                  key={extra}
                                   type="button"
                                   onClick={() => {
                                     handleSelectVariableForAudit(variable.id);
-                                    const next = checked
-                                      ? currentArr.filter((x) => x !== opt)
-                                      : [...currentArr, opt];
+                                    const next = currentArr.filter((x) => x !== extra);
                                     handleUpdateValue(variable, next);
                                   }}
-                                  className={`rounded-full border px-2.5 py-0.5 text-xs transition cursor-pointer ${
-                                    checked
-                                      ? "border-sky-700 bg-sky-700 text-white"
-                                      : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-                                  }`}
+                                  title="Valor fuera de catálogo — clic para quitar"
+                                  className="rounded-full border border-amber-400 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900 transition hover:bg-amber-100 cursor-pointer"
                                 >
-                                  {checked ? "✓ " : "+ "}
-                                  {opt}
+                                  ⚠ {extra} (fuera de catálogo) ×
                                 </button>
-                              );
-                            })}
-                          </div>
-                        )}
+                              ))}
+                            </div>
+                          );
+                        })()}
 
                         {variable.type === "text" && (
                           <Input

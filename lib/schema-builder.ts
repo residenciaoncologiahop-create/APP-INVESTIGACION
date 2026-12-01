@@ -1,7 +1,8 @@
 import type { StudyVariable } from "./types";
 
 export interface JsonSchemaObject {
-  type: string | string[];
+  type?: string | string[];
+  anyOf?: JsonSchemaObject[];
   description?: string;
   enum?: string[];
   items?: JsonSchemaObject;
@@ -34,16 +35,24 @@ function buildValueSchema(variable: StudyVariable): JsonSchemaObject {
       const cleanOptions = variable.options
         .map((o) => o.trim())
         .filter(Boolean);
-      const schema: JsonSchemaObject = {
-        type: ["string", "null"],
-        description: `Categoría única permitida para "${variable.label}". Opciones válidas: ${
-          cleanOptions.join(" | ") || "Según texto"
-        }. ${variable.aiInstruction || ""} ${missingRule}`.trim(),
-      };
+      const description = `Categoría única permitida para "${variable.label}". Opciones válidas: ${
+        cleanOptions.join(" | ") || "Según texto"
+      }. ${variable.aiInstruction || ""} ${missingRule}`.trim();
+
       if (cleanOptions.length > 0) {
-        schema.enum = cleanOptions;
+        return {
+          description,
+          anyOf: [
+            { type: "string", enum: cleanOptions },
+            { type: "null" },
+          ],
+        };
       }
-      return schema;
+
+      return {
+        type: ["string", "null"],
+        description,
+      };
     }
 
     case "categorical_multiple": {
@@ -67,11 +76,13 @@ function buildValueSchema(variable: StudyVariable): JsonSchemaObject {
 
     case "boolean":
       return {
-        type: ["string", "null"],
-        enum: ["Sí", "No", "Desconocido"],
         description: `Valor booleano clínico ("Sí", "No" o "Desconocido") para "${variable.label}". ${
           variable.aiInstruction || ""
         } Si no se menciona en absoluto, devolver null y status "missing".`.trim(),
+        anyOf: [
+          { type: "string", enum: ["Sí", "No", "Desconocido"] },
+          { type: "null" },
+        ],
       };
 
     case "text":

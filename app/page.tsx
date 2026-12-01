@@ -28,6 +28,7 @@ import { CodebookModule } from "@/components/codebook/CodebookModule";
 import { IngestionModule } from "@/components/ingestion/IngestionModule";
 import { ValidationWorkspace } from "@/components/validation/ValidationWorkspace";
 import { AnalyticsExportModule } from "@/components/analytics/AnalyticsExportModule";
+import { ScientificWritingModule } from "@/components/writing/ScientificWritingModule";
 import { Button, Card } from "@/components/ui/primitives";
 
 interface ToastMessage {
@@ -121,6 +122,15 @@ export default function HomePage() {
     [] as ExtractionRecord[]
   );
 
+  const manuscriptsCount = useLiveQuery(
+    async (): Promise<number> =>
+      activeStudyId
+        ? db.manuscripts.where("studyId").equals(activeStudyId).count()
+        : 0,
+    [activeStudyId],
+    0
+  );
+
   function notify(text: string, tone: "info" | "success" | "error" = "info") {
     const id = Date.now();
     setToast({ id, text, tone });
@@ -161,8 +171,9 @@ export default function HomePage() {
       patients: patients.length,
       validated: patients.filter((p) => p.validationStatus === "validated").length,
       documents: documents.length,
+      manuscripts: manuscriptsCount,
     }),
-    [variables.length, patients, documents.length]
+    [variables.length, patients, documents.length, manuscriptsCount]
   );
 
   return (
@@ -336,6 +347,17 @@ export default function HomePage() {
                     setFocusedPatientId(pid);
                     setActiveStep("validation");
                   }}
+                />
+              )}
+
+              {activeStep === "writing" && (
+                <ScientificWritingModule
+                  study={activeStudy}
+                  variables={variables}
+                  patients={patients}
+                  extractions={extractions}
+                  demoModeEnabled={demoModeEnabled}
+                  onNotify={notify}
                 />
               )}
             </div>

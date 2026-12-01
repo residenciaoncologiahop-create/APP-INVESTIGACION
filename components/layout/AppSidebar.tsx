@@ -6,12 +6,18 @@ import {
   BarChart3,
   BookOpen,
   ClipboardCheck,
+  PenTool,
   ShieldCheck,
   UploadCloud,
 } from "lucide-react";
 import { cn } from "@/components/ui/primitives";
 
-export type ActiveStepId = "codebook" | "ingestion" | "validation" | "analytics";
+export type ActiveStepId =
+  | "codebook"
+  | "ingestion"
+  | "validation"
+  | "analytics"
+  | "writing";
 
 interface AppSidebarProps {
   activeStep: ActiveStepId;
@@ -21,6 +27,7 @@ interface AppSidebarProps {
     patients: number;
     validated: number;
     documents: number;
+    manuscripts: number;
   };
   disabled?: boolean;
 }
@@ -70,6 +77,14 @@ export function AppSidebar({
       subtitle: "Planilla, estadísticas y Excel",
       badge: "Excel/CSV",
       icon: BarChart3,
+    },
+    {
+      id: "writing",
+      num: "5",
+      title: "Redacción científica",
+      subtitle: "Tutor IMRyD, EQUATOR y citas",
+      badge: counts.manuscripts > 0 ? `${counts.manuscripts} ms.` : "Tutor IA",
+      icon: PenTool,
     },
   ];
 

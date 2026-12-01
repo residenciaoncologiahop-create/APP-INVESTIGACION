@@ -172,14 +172,18 @@ export interface VariableTemplateBlock {
   variables: Omit<StudyVariable, "id" | "studyId" | "order" | "createdAt">[];
 }
 
+import type { ManuscriptProject, ManuscriptReference } from "./writing/types";
+
 export interface StudyBackupPayload {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   exportedAt: string;
   study: Study;
   variables: StudyVariable[];
   patients: Patient[];
   documents: ClinicalDocument[];
   extractions: ExtractionRecord[];
+  manuscripts?: ManuscriptProject[];
+  manuscriptReferences?: ManuscriptReference[];
 }
 
 export interface CodebookExportPayload {

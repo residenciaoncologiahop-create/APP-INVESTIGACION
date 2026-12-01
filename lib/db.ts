@@ -10,6 +10,18 @@ import {
   type StudyBackupPayload,
   type StudyVariable,
 } from "./types";
+import {
+  MANUSCRIPT_SECTION_ORDER,
+  type CitationStyle,
+  type ExplanationLevel,
+  type ManuscriptLanguage,
+  type ManuscriptProject,
+  type ManuscriptReference,
+  type ManuscriptSectionKey,
+  type ManuscriptSectionState,
+  type StudyDesignTemplate,
+  type VancouverMarkerStyle,
+} from "./writing/types";
 
 class OncoDataExtractDB extends Dexie {
   studies!: EntityTable<Study, "id">;
@@ -18,6 +30,8 @@ class OncoDataExtractDB extends Dexie {
   documents!: EntityTable<ClinicalDocument, "id">;
   extractions!: EntityTable<ExtractionRecord, "id">;
   settings!: EntityTable<AppSetting, "key">;
+  manuscripts!: EntityTable<ManuscriptProject, "id">;
+  manuscriptReferences!: EntityTable<ManuscriptReference, "id">;
 
   constructor() {
     super("OncoDataExtractDB");
@@ -28,6 +42,16 @@ class OncoDataExtractDB extends Dexie {
       documents: "id, studyId, patientId, uploadedAt",
       extractions: "id, studyId, patientId, variableId, [patientId+variableId]",
       settings: "key",
+    });
+    this.version(2).stores({
+      studies: "id, createdAt, updatedAt",
+      variables: "id, studyId, [studyId+order], [studyId+technicalName]",
+      patients: "id, studyId, studyCode, validationStatus, extractionStatus",
+      documents: "id, studyId, patientId, uploadedAt",
+      extractions: "id, studyId, patientId, variableId, [patientId+variableId]",
+      settings: "key",
+      manuscripts: "id, studyId, updatedAt, createdAt",
+      manuscriptReferences: "id, studyId, manuscriptId, doi, pmid, year, createdAt",
     });
   }
 }
@@ -84,13 +108,87 @@ export async function createStudy(params: {
 export async function deleteStudyCascade(studyId: string): Promise<void> {
   await db.transaction(
     "rw",
-    [db.studies, db.variables, db.patients, db.documents, db.extractions],
+    [
+      db.studies,
+      db.variables,
+      db.patients,
+      db.documents,
+      db.extractions,
+      db.manuscripts,
+      db.manuscriptReferences,
+    ],
     async () => {
+      await db.manuscriptReferences.where("studyId").equals(studyId).delete();
+      await db.manuscripts.where("studyId").equals(studyId).delete();
       await db.extractions.where("studyId").equals(studyId).delete();
       await db.documents.where("studyId").equals(studyId).delete();
       await db.patients.where("studyId").equals(studyId).delete();
       await db.variables.where("studyId").equals(studyId).delete();
       await db.studies.delete(studyId);
+    }
+  );
+}
+
+export function createEmptyManuscriptSections(
+  now = new Date().toISOString()
+): Record<ManuscriptSectionKey, ManuscriptSectionState> {
+  const sections = {} as Record<ManuscriptSectionKey, ManuscriptSectionState>;
+  for (const key of MANUSCRIPT_SECTION_ORDER) {
+    sections[key] = {
+      key,
+      content: "",
+      socraticAnswers: {},
+      userDraftForReview: "",
+      tutorHistory: [],
+      updatedAt: now,
+    };
+  }
+  return sections;
+}
+
+export async function createManuscriptProject(params: {
+  studyId: string;
+  title: string;
+  studyDesign: StudyDesignTemplate;
+  citationStyle?: CitationStyle;
+  vancouverMarkerStyle?: VancouverMarkerStyle;
+  explanationLevel?: ExplanationLevel;
+  language?: ManuscriptLanguage;
+}): Promise<ManuscriptProject> {
+  const now = new Date().toISOString();
+  const manuscript: ManuscriptProject = {
+    id: generateId(),
+    studyId: params.studyId,
+    title: params.title.trim(),
+    studyDesign: params.studyDesign,
+    citationStyle: params.citationStyle ?? "vancouver",
+    vancouverMarkerStyle: params.vancouverMarkerStyle ?? "brackets",
+    explanationLevel: params.explanationLevel ?? "fundamental",
+    language: params.language ?? "es",
+    keywordsDeCS: [],
+    keywordsMeSH: [],
+    structuredAbstract: {
+      background: "",
+      methods: "",
+      results: "",
+      conclusions: "",
+    },
+    sections: createEmptyManuscriptSections(now),
+    checklist: {},
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.manuscripts.add(manuscript);
+  return manuscript;
+}
+
+export async function deleteManuscriptCascade(manuscriptId: string): Promise<void> {
+  await db.transaction(
+    "rw",
+    [db.manuscripts, db.manuscriptReferences],
+    async () => {
+      await db.manuscriptReferences.where("manuscriptId").equals(manuscriptId).delete();
+      await db.manuscripts.delete(manuscriptId);
     }
   );
 }
@@ -192,20 +290,25 @@ export async function exportStudyBackup(
 ): Promise<StudyBackupPayload> {
   const study = await db.studies.get(studyId);
   if (!study) throw new Error("Estudio no encontrado para respaldo");
-  const [variables, patients, documents, extractions] = await Promise.all([
-    db.variables.where("studyId").equals(studyId).sortBy("order"),
-    db.patients.where("studyId").equals(studyId).toArray(),
-    db.documents.where("studyId").equals(studyId).toArray(),
-    db.extractions.where("studyId").equals(studyId).toArray(),
-  ]);
+  const [variables, patients, documents, extractions, manuscripts, manuscriptReferences] =
+    await Promise.all([
+      db.variables.where("studyId").equals(studyId).sortBy("order"),
+      db.patients.where("studyId").equals(studyId).toArray(),
+      db.documents.where("studyId").equals(studyId).toArray(),
+      db.extractions.where("studyId").equals(studyId).toArray(),
+      db.manuscripts.where("studyId").equals(studyId).toArray(),
+      db.manuscriptReferences.where("studyId").equals(studyId).toArray(),
+    ]);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     study,
     variables,
     patients,
     documents,
     extractions,
+    manuscripts,
+    manuscriptReferences,
   };
 }
 
@@ -221,6 +324,8 @@ export async function importStudyBackup(
   const varIdMap = new Map<string, string>();
   const patIdMap = new Map<string, string>();
   const docIdMap = new Map<string, string>();
+  const manuscriptIdMap = new Map<string, string>();
+  const refIdMap = new Map<string, string>();
 
   const existingSameName = await db.studies
     .filter((s) => s.name === payload.study.name)
@@ -288,15 +393,77 @@ export async function importStudyBackup(
         : null,
     }));
 
+  // Mapear referencias primero para reescribir [@ref:oldId] -> [@ref:newId] en manuscritos
+  const rawRefs = payload.manuscriptReferences ?? [];
+  const rawManuscripts = payload.manuscripts ?? [];
+  for (const m of rawManuscripts) {
+    manuscriptIdMap.set(m.id, generateId());
+  }
+  const newReferences: ManuscriptReference[] = rawRefs
+    .filter((r) => manuscriptIdMap.has(r.manuscriptId))
+    .map((r) => {
+      const newId = generateId();
+      refIdMap.set(r.id, newId);
+      return {
+        ...r,
+        id: newId,
+        studyId: newStudyId,
+        manuscriptId: manuscriptIdMap.get(r.manuscriptId)!,
+      };
+    });
+
+  const remapCitations = (text: string): string =>
+    text.replace(/\[@ref:([^\]]+)\]/g, (_, oldId: string) => {
+      const mapped = refIdMap.get(oldId.trim());
+      return mapped ? `[@ref:${mapped}]` : `[@ref:${oldId}]`;
+    });
+
+  const newManuscripts: ManuscriptProject[] = rawManuscripts.map((m) => {
+    const sections = { ...createEmptyManuscriptSections(now) };
+    for (const key of MANUSCRIPT_SECTION_ORDER) {
+      const orig = m.sections?.[key];
+      if (orig) {
+        sections[key] = {
+          ...orig,
+          content: remapCitations(orig.content || ""),
+          userDraftForReview: remapCitations(orig.userDraftForReview || ""),
+        };
+      }
+    }
+    return {
+      ...m,
+      id: manuscriptIdMap.get(m.id)!,
+      studyId: newStudyId,
+      structuredAbstract: {
+        background: remapCitations(m.structuredAbstract?.background || ""),
+        methods: remapCitations(m.structuredAbstract?.methods || ""),
+        results: remapCitations(m.structuredAbstract?.results || ""),
+        conclusions: remapCitations(m.structuredAbstract?.conclusions || ""),
+      },
+      sections,
+      updatedAt: now,
+    };
+  });
+
   await db.transaction(
     "rw",
-    [db.studies, db.variables, db.patients, db.documents, db.extractions],
+    [
+      db.studies,
+      db.variables,
+      db.patients,
+      db.documents,
+      db.extractions,
+      db.manuscripts,
+      db.manuscriptReferences,
+    ],
     async () => {
       await db.studies.add(newStudy);
       if (newVariables.length) await db.variables.bulkAdd(newVariables);
       if (newPatients.length) await db.patients.bulkAdd(newPatients);
       if (newDocuments.length) await db.documents.bulkAdd(newDocuments);
       if (newExtractions.length) await db.extractions.bulkAdd(newExtractions);
+      if (newManuscripts.length) await db.manuscripts.bulkAdd(newManuscripts);
+      if (newReferences.length) await db.manuscriptReferences.bulkAdd(newReferences);
     }
   );
 
